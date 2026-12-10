@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VERO Admin</title>
+  <style>
+    :root { --ink:#19152f; --purple:#7558ff; --paper:#fdfcff; --line:#eeeaf7; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; font-family:Arial,sans-serif; background:var(--paper); color:var(--ink); }
+    header { height:76px; display:flex; align-items:center; justify-content:space-between; padding:0 4vw; background:white; border-bottom:1px solid var(--line); }
+    .brand { font-size:24px; font-weight:900; letter-spacing:-2px; }
+    button { border:0; border-radius:999px; background:var(--ink); color:white; padding:12px 18px; font-weight:800; cursor:pointer; }
+    main { max-width:1100px; margin:auto; padding:40px 20px; }
+    .login { max-width:380px; margin:80px auto; padding:28px; border:1px solid var(--line); border-radius:16px; background:white; }
+    .login h1 { margin-top:0; }
+    .login input { width:100%; height:48px; margin:8px 0 14px; padding:0 12px; border:1px solid var(--line); border-radius:8px; }
+    .login button { width:100%; }
+    .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; }
+    .stat { padding:22px; border:1px solid var(--line); border-radius:14px; background:white; }
+    .stat span { display:block; color:#77738d; font-size:12px; }
+    .stat strong { display:block; margin-top:8px; font-size:28px; }
+    .panel { margin-top:24px; padding:22px; border:1px solid var(--line); border-radius:14px; background:white; }
+    table { width:100%; border-collapse:collapse; }
+    th,td { padding:12px 8px; border-bottom:1px solid var(--line); text-align:left; font-size:13px; }
+    .hidden { display:none; }
+    .error { color:#b42318; min-height:18px; font-size:12px; }
+    @media(max-width:700px){ .stats{grid-template-columns:repeat(2,1fr)} th:nth-child(3),td:nth-child(3){display:none}}
+  </style>
+</head>
+<body>
+  <header><div class="brand">VERO</div><button id="logout" class="hidden">Logout</button></header>
+  <main>
+    <section class="login" id="loginView">
+      <h1>Admin login</h1>
+      <p>For a new database, the initial password is printed in the server terminal.</p>
+      <input id="email" type="email" value="admin@vero.com" placeholder="Email">
+      <input id="password" type="password" placeholder="Password">
+      <p class="error" id="error"></p>
+      <button id="loginButton">Sign in</button>
+    </section>
+    <section id="dashboard" class="hidden">
+      <div class="stats">
+        <div class="stat"><span>Users</span><strong id="users">0</strong></div>
+        <div class="stat"><span>Products</span><strong id="products">0</strong></div>
+        <div class="stat"><span>Orders</span><strong id="orders">0</strong></div>
+        <div class="stat"><span>Revenue</span><strong id="revenue">₹0</strong></div>
+      </div>
+      <div class="panel">
+        <h2>Add product</h2>
+        <form id="productForm">
+          <input id="productName" placeholder="Product name" required>
+          <input id="productPrice" type="number" min="1" placeholder="Price (₹)" required>
+          <select id="productCategory" required>
+            <option value="">Choose category</option>
+            <option>Fashion</option><option>Footwear</option><option>Accessories</option><option>Tech</option>
+          </select>
+          <input id="productImage" type="url" placeholder="Image URL" required>
+          <button type="submit">Add product</button>
+          <p class="error" id="productError"></p>
+        </form>
+      </div>
+      <div class="panel">
+        <h2>Recent orders</h2>
+        <table>
+          <thead><tr><th>Order</th><th>Customer</th><th>Email</th><th>Total</th><th>Status</th></tr></thead>
+          <tbody id="orderRows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <script>
+    let token = localStorage.getItem("veroAdminToken") || "";
+    const loginView = document.getElementById("loginView");
+    const dashboard = document.getElementById("dashboard");
+    const logout = document.getElementById("logout");
+
+    async function api(path, options = {}) {
+      options.headers = { "Content-Type":"application/json", ...(options.headers || {}) };
+      if (token) options.headers.Authorization = "Bearer " + token;
+      const response = await fetch(path, options);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Request failed");
+      return data;
+    }
+
+    async function loadDashboard() {
+      try {
+        const [stats, orders] = await Promise.all([
+          api("/api/admin/stats"),
+          api("/api/admin/orders")
+        ]);
+        document.getElementById("users").textContent = stats.users;
+        document.getElementById("products").textContent = stats.products;
+        document.getElementById("orders").textContent = stats.orders;
+        document.getElementById("revenue").textContent = "₹" + stats.revenue;
+        const orderRows = document.getElementById("orderRows");
+        orderRows.textContent = "";
+        orders.forEach(order => {
+          const row = document.createElement("tr");
+          [ "#" + order.id, order.name, order.email, "₹" + order.total, order.status ].forEach(value => {
+            const cell = document.createElement("td");
+            cell.textContent = value;
+            row.append(cell);
+          });
+          orderRows.append(row);
+        });
+        loginView.classList.add("hidden");
+        dashboard.classList.remove("hidden");
+        logout.classList.remove("hidden");
+      } catch (error) {
+        token = "";
+        localStorage.removeItem("veroAdminToken");
+        loginView.classList.remove("hidden");
+        dashboard.classList.add("hidden");
+        logout.classList.add("hidden");
+      }
+    }
+
+    document.getElementById("loginButton").addEventListener("click", async () => {
+      try {
+        const result = await api("/api/auth/login", {
+          method:"POST",
+          body:JSON.stringify({
+            email:document.getElementById("email").value,
+            password:document.getElementById("password").value
+          })
+        });
+
+        document.getElementById("productForm").addEventListener("submit", async event => {
+          event.preventDefault();
+          const error = document.getElementById("productError");
+          error.textContent = "";
+          try {
+            await api("/api/admin/products", {
+              method:"POST",
+              body:JSON.stringify({
+                name:document.getElementById("productName").value.trim(),
+                price:Number(document.getElementById("productPrice").value),
+                category:document.getElementById("productCategory").value,
+                image:document.getElementById("productImage").value.trim()
+              })
+            });
+            event.target.reset();
+            await loadDashboard();
+          } catch (requestError) {
+            error.textContent = requestError.message;
+          }
+        });
+        if (!result.user.is_admin) throw new Error("Admin access required");
+        token = result.token;
+        localStorage.setItem("veroAdminToken", token);
+        await loadDashboard();
+      } catch (error) {
+        document.getElementById("error").textContent = error.message;
+      }
+    });
+
+    logout.addEventListener("click", () => {
+      token = "";
+      localStorage.removeItem("veroAdminToken");
+      location.reload();
+    });
+
+    if (token) loadDashboard();
+  </script>
+</body>
+</html>
